@@ -1,11 +1,12 @@
 // ORBIT TGT (ops2q's rendezvous page, lib/lib_o2rndz.ks) in the game: the relative state, the plan and the RCS burn.
 //     ADDONS:KALS:RNDZNAV          the orbiter against the TARGET (FlightGlobals.fetch.VesselTarget: a vessel, or a docking port's vessel), both at one instant ->
-//                                  LEXICON(ok, why, name, t (UT), rng m, rr m/s, ph deg (the target ahead +), wd deg (between the planes), x y z m (us from the target, its
+//                                  LEXICON(ok, why, name, id (the vessel's own, kept in the save), t (UT), rng m, rr m/s, ph deg (the target ahead +), wd deg (between the planes), x y z m (us from the target, its
 //                                  LVLH measured along its orbit: X ahead, Y right, Z down), vx vy vz m/s, r v (us) rt vt (the target): Vectors, body-relative)
 //     ADDONS:KALS:RNDZSOLVE(lex)   the plan (Rndz.cs) on its own thread -> a handle (DONE / ERROR / MS / RESULT). In: leg, revs, off LIST(x, y, z) m, lead, rmin, trail, t3, t4, t2, j2, rj2,
 //                                  pole (Vector), lh. The two states are read here. RESULT: t0, t3, t4, t2, tot, wedge, wnow, varr, minr, trail, pass, revs, ms, burns = LIST of LEXICON(nm, ut, r, v,
 //                                  dv: Vectors, dvl = LIST(x, y, z) LVLH, mag), path = LIST of LIST(x, z) m: the way in to T2, the target's LVLH.
 //     ADDONS:KALS:RCSBURN(lex)     arm the RCS burn (RcsBurn.cs): dv (Vector, world), tig (UT) -> "" or why not; it is flown in the fly-by-wire handler from TIG. LEXICON() = stop it.
+//                                  It needs the attitude held: refused, and stopped (why DAP), without ops2q's C# DAP or with its HOLD on FREE.
 //     ADDONS:KALS:RCSBCYC          LEXICON(ph 0 off / 1 waits for TIG / 2 fires, why, vgo (Vector, world), sens (Vector), t0, t1, held, u LIST, auth LIST): the state, and the
 //                                  keep-alive: RB_WATCH handler ticks without it (kOS ended or crashed) = the jets are let go.
 //     ADDONS:KALS:RCSBLEN(dv)      s that burn takes in the attitude now.
@@ -151,7 +152,7 @@ namespace KalsCoproc
                 if (!RzBoth(v, 0, 0, RzPole(v), out rc, out vc, out rt, out vt, out t, out nm, out why)) { k["why"] = why; return (Lexicon)PadKos.To(k); }
                 double[] q = RzJob.Rel(rc, vc, rt, vt, true);
                 foreach (double x in q) if (double.IsNaN(x) || double.IsInfinity(x)) { k["why"] = "NO RELATIVE STATE"; return (Lexicon)PadKos.To(k); }
-                k["name"] = nm; k["t"] = t; k["rng"] = q[0]; k["rr"] = q[1]; k["ph"] = q[2]; k["wd"] = q[3];
+                k["name"] = nm; k["id"] = RzTarget(v, out why).id.ToString(); k["t"] = t; k["rng"] = q[0]; k["rr"] = q[1]; k["ph"] = q[2]; k["wd"] = q[3];
                 k["x"] = q[4]; k["y"] = q[5]; k["z"] = q[6]; k["vx"] = q[7]; k["vy"] = q[8]; k["vz"] = q[9];
                 k["r"] = RzV(rc); k["v"] = RzV(vc); k["rt"] = RzV(rt); k["vt"] = RzV(vt);
                 k["ok"] = true;
@@ -190,21 +191,23 @@ namespace KalsCoproc
             return 1 / (2 / rm - (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]) / mu);
         }
 
-        // TRACK's line of sight to the target (O2dTick, los 2); none: els (the Earth's centre)
-        static Vector3d RzLos(Vessel v, Vector3d els)
+        // TRACK's line of sight to the target (O2dTick, los 2); FALSE = there is none (the target gone, or it is us: docked)
+        static bool RzLos(Vessel v, out Vector3d d)
         {
+            d = Vector3d.zero;
             ITargetable tg = FlightGlobals.fetch != null ? FlightGlobals.fetch.VesselTarget : null;
             Vessel tv = tg != null ? tg.GetVessel() : null;
-            if (v == null || tv == null || tv == v) return els;
+            if (v == null || tv == null || tv == v) return false;
             ModuleDockingNode dn = tg as ModuleDockingNode;
             Vector3d p = tv.loaded ? (dn != null && dn.nodeTransform != null ? (Vector3d)dn.nodeTransform.position : tv.CoMD)
                 : v.mainBody.position + tv.orbit.getRelativePositionAtUT(Planetarium.GetUniversalTime()).xzy;
-            Vector3d d = p - v.CoMD;
-            return d.magnitude > 1 ? d : els;
+            d = p - v.CoMD;
+            return d.magnitude > 1;
         }
 
         // ---- the RCS burn
         static bool RbOn { get { return rbC.Phase != RcsBurn.OFF; } }
+        static bool RbHeld { get { return o2dOn && o2dC.hold != "FREE"; } }   // ops2q's DAP holds an attitude: the jets do not push through the centre of mass
         static string RbSet(Vessel v, Lexicon l)
         {
             try
@@ -212,6 +215,7 @@ namespace KalsCoproc
                 if (l == null || l.Count == 0) { rbC.Stop("CREW"); return ""; }
                 if (v == null || v.packed) return "NOT IN PHYSICS";
                 if (pxOn) return "STKP IS ON";
+                if (!RbHeld) return "NO ATTITUDE HOLD";
                 if (!v.ActionGroups[KSPActionGroup.RCS]) return "RCS IS OFF";
                 var k = (KLex)PadKos.From(l, "rcsburn");
                 Vec3 d = k.V("dv");
@@ -247,6 +251,7 @@ namespace KalsCoproc
             if (++rbIdle > RB_WATCH) { rbC.Stop("NO KOS"); return; }
             if (v == null || v != rbVes || v.packed) { rbC.Stop("VESSEL"); return; }
             if (!v.ActionGroups[KSPActionGroup.RCS]) { rbC.Stop("RCS OFF"); return; }
+            if (!RbHeld) { rbC.Stop("DAP"); return; }
             double dt = rbT < 0 || now <= rbT || now - rbT > 1 ? 0 : now - rbT;
             rbT = now;
             Vector3d d = RcsDv.Sum - rbSum;
@@ -255,9 +260,9 @@ namespace KalsCoproc
             PxAxes(v, out B, out w);
             bool step = Time.frameCount != rbFrame;       // ModuleRCS reads the controls once a rendered frame (its Update), not every tick
             rbFrame = Time.frameCount;
-            SkV u = rbC.Tick(now, dt, PxSk(d), B, o2dOn ? o2dC.ea : 0, step);
+            SkV u = rbC.Tick(now, dt, PxSk(d), B, o2dC.ea, step);
             s.X = (float)FbClamp(-u.X); s.Y = (float)FbClamp(u.Y); s.Z = (float)FbClamp(-u.Z);
-            if (rbC.Phase != RcsBurn.FIRE || !o2dOn || o2dC.act == "FREE") return;
+            if (rbC.Phase != RcsBurn.FIRE) return;
             RbScan(v, B);
             double[] c = rbTn.Step(new double[] { fbCmd[0], fbCmd[1], yjCmd }, new double[] { o2dAu.x, o2dAu.y, o2dAu.z }, new double[] { u.X, u.Y, u.Z }, step, dt);
             fbCmd[0] = FbClamp(c[0]); fbCmd[1] = FbClamp(c[1]); yjCmd = FbClamp(c[2]);

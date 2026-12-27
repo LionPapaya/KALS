@@ -45,6 +45,7 @@ FUNCTION o2jExec {                           // EXEC with RCS selected
     IF PX_ON { pxOff("BURN EXEC"). }
     IF O2A_ON { o2qPdrsClose("BURN EXEC"). }
     IF NOT o2qDapOn { o2qSay("NO DAP: NO BURN", "R"). RETURN. }
+    IF NOT o2qDapCs { o2qSay("RCS BURN: NOT WITH THE DAP IN kOS, USE THE OMS", "R"). RETURN. }   // the DLL's own DAP holds the attitude the jets push off
     SET o2qArmed TO FALSE.
     LOCAL dv IS o2qDv().
     LOCAL tb IS o2qTb(o2qDvTot()).
@@ -127,8 +128,8 @@ FUNCTION o2jTick {                           // the main loop's step (o2qSeqTick
         IF c["ph"] = 2 { RETURN. }
         IF NOT o2qB["lit"] { o2jStop(). o2qSay("SEQUENCE STOPPED BEFORE TIG", "Y"). RETURN. }
         SET o2qB["tcut"] TO c["t1"].
-        LOCAL wy IS c["why"].
-        SET o2qB["why"] TO CHOOSE wy IF (wy = "CUT" OR wy = "CREW" OR wy = "TIME") ELSE "THRUST".
+        LOCAL wy IS c["why"].                // DAP, FBWOFF: nothing holds the attitude any more
+        SET o2qB["why"] TO CHOOSE wy IF (wy = "CUT" OR wy = "CREW" OR wy = "TIME") ELSE (CHOOSE "DAP" IF (wy = "DAP" OR wy = "FBWOFF") ELSE "THRUST").
         o2qLogLine("RCS BURN END " + wy + ": " + c["n"] + " ticks, authority star / top / fore " + ROUND(c["auth"][0], 3) + " / " + ROUND(c["auth"][1], 3) + " / "
             + ROUND(c["auth"][2], 3) + " m/s2, MONOPROP " + ROUND(SHIP:MONOPROPELLANT, 1)).
         o2qSeqEnd().

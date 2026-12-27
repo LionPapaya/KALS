@@ -2346,6 +2346,11 @@ FUNCTION o2qSetVal {                         // a value changed
     IF LIST("bha", "bhp", "binc", "bdx", "bdy", "bdz"):CONTAINS(id) AND NOT o2qBrnTyped:CONTAINS(id) { o2qBrnTyped:ADD(id). }   // a typed target keeps its value
     IF id:STARTSWITH("b") { o2qBrnSolve(). }   // a BRN PLN input (WHEN, TIME / T+, a target, a DV; a TYPE edit's ENT, + / -, a list's pick): SOLVE again at once, the Kepler
                                              // solve (the n-body solve is the SOLVE button's; this drops a running one and its result)
+    IF id = "hold" AND O2Q_HOLDS[ROUND(o2Val["hold"])] = "FREE" AND o2jSeq() {   // the jets push off the c.g.: the burn needs the attitude held
+        SET o2Val["hold"] TO O2Q_HOLDS:INDEXOF(o2qDap["hold"]).
+        o2qSay("HOLD FREE: NOT IN AN RCS BURN", "Y").
+        RETURN.
+    }
     IF id = "ttg" AND ROUND(o2Val["ttg"]) = 2 AND NOT HASTARGET { SET o2Val["ttg"] TO 0. o2qSay("TRACK TGT: NO TARGET (ORBIT TGT)", "Y"). RETURN. }
     IF id = "hold" OR ((id = "tax" OR id = "ttg" OR id = "tom") AND o2qDap["hold"] = "TRACK") { o2qDapHold(O2Q_HOLDS[ROUND(o2Val["hold"])]). }
     IF id = "hold" AND O2A_ON AND NOT ARM_HOLD_EXT { o2aHoldSet(o2qPdrsHold()). }   // The arm's hold follows ORBIT / PTG's (the DAP stands by, nothing pushed)
@@ -3257,6 +3262,7 @@ FUNCTION o2qSeqEnd {                         // after the burn: safe, the residu
     SET o2qLoad TO LEXICON().
     IF why = "CUT" { o2qSay("CUTOFF: " + o2F(dn, 1, CHOOSE 2 IF o2jSel() ELSE 1) + " M/S, VGO LEFT " + o2F(lf, 1, 2), "V"). }
     ELSE IF why = "CREW" { o2qSay("CUT OFF BY CREW: VGO LEFT " + o2F(lf, 1, 1) + " M/S", "Y"). }
+    ELSE IF why = "DAP" { o2qSay("NO ATT HOLD: RCS BURN STOPPED, VGO LEFT " + o2F(lf, 1, 2) + " M/S", "R"). }
     ELSE IF why = "THRUST" { o2qSay("THRUST LOST: VGO LEFT " + o2F(lf, 1, 1) + " M/S", "R"). }
     ELSE IF why = "OMS" { o2qSay("BOTH OMS OUT: " + o2F(lf, 1, 1) + " M/S LEFT (RCS +X BY HAND)", "R"). }
     ELSE { o2qSay("TIME GUARD CUTOFF: VGO LEFT " + o2F(lf, 1, 1) + " M/S", "Y"). }
@@ -4096,6 +4102,7 @@ FUNCTION o2qDapTick {                        // one cycle of the DAP: its comman
     }
     IF NOT o2qDapCs {                        // kOS flies it (a KalsCoproc without O2DAPSET, or the C# one failed)
     IF KUNIVERSE:TIMEWARP:MODE = "RAILS" AND KUNIVERSE:TIMEWARP:RATE > 1 { SET o2qDapT TO -1. RETURN. }   // on rails nothing flies
+    IF o2qDap["hold"] = "TRACK" AND ROUND(o2Val["ttg"]) = 2 AND NOT HASTARGET { o2qDapHold("INRTL"). o2qSay("TRACK TGT: TARGET LOST, HOLD INRTL", "Y"). }   // as the C# DAP's
     LOCAL dt IS CHOOSE 0 IF o2qDapT < 0 OR now - o2qDapT > 2 ELSE now - o2qDapT.
     SET o2qDapT TO now.
     SET o2qDapDt TO MAX(o2qDapDt, dt).

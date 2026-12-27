@@ -214,11 +214,11 @@ On the pad, type `RUN ops1q.` A box called OPS 1 LAUNCH TARGET opens before anyt
 
 ![The ops1q target box on the pad](docs/images/ascent_target_box.png)
 
-**The countdown** The GUID line of the page shows the count text (T-30 HOLD, then the seconds). For a launch without a countdown, type `SET ASC_CD TO FALSE.` before running; you then stage by hand.
+**The countdown** The GUID line of the page shows the count text (T-30 HOLD, then the seconds; with a TARGET the time to the window first). For a launch without a countdown, type `SET ASC_CD TO FALSE.` before running; you then stage by hand.
 
 | Time | What happens |
 |---|---|
-| T-30 s | The count starts and holds while the abort searches finish and the launch tower arms retract. With a TARGET in the launch box it also holds for the launch window: the count text reads `WIN` and the time to go. You can time warp; the warp steps down by itself before the window. To go sooner, end the program and start it again with TARGET on NONE |
+| T-30 s | The count starts and holds while the abort searches finish and the launch tower arms retract. With a TARGET in the launch box the clock counts down to the launch window's liftoff instead (`T-01:23:45`) and runs straight through T-30; it holds there only while a search or an arm is not ready. You can time warp; the warp steps down by itself before the window. To go sooner, end the program and start it again with TARGET on NONE |
 | T-10 s | The sparklers light |
 | T-6.6 s | The three SSMEs start (engine 3, then 2 and 1, 0.12 s apart) and throttle up over 3.5 s |
 | T-6.6 s to T-0 | RSLS (the redundant set launch sequencer) watches the engines. An SSME that fails, or is below 90 % of the strongest at T-3, stops the launch on the pad (`RSLS ABORT: SSME <n> ...`); the program ends 5 s later |
@@ -505,7 +505,7 @@ If the burn's guidance is lost (the SW 02 failure), the page shows PEG 7 with th
 6. At TIG lights the engines, guides along the velocity to go and tapers the throttle to the cutoff.
 7. Puts the control point back on the forward cockpit and gives the attitude back to the DAP (RCS on, SAS off, holding the attitude it has at the cutoff), then shows the RCS TRIM.
 
-**A burn on the RCS** With OMS on RCS the thrusters fly the burn in the attitude the orbiter has, in all three axes at once: no turn, no doors, no gimbals. BURN ATT reads AS HELD (RCS). EXEC needs 15 s to TIG. The sequence warps to TIG minus 40 seconds with the DAP's hold kept through the warp, and the thrusters light at TIG. Such a burn ends within about 0.02 m/s of its dV, takes 3 to 6 units of monopropellant and 5 to 7 s for each m/s. CUT OFF ends it as it does an OMS burn.
+**A burn on the RCS** With OMS on RCS the thrusters fly the burn in the attitude the orbiter has, in all three axes at once: no turn, no doors, no gimbals. BURN ATT reads AS HELD (RCS). EXEC needs 15 s to TIG. The sequence warps to TIG minus 40 seconds with the DAP's hold kept through the warp, and the thrusters light at TIG. Such a burn ends within about 0.02 m/s of its dV, takes 3 to 6 units of monopropellant and 5 to 7 s for each m/s. CUT OFF ends it as it does an OMS burn. It needs the DAP to hold the attitude: HOLD FREE is refused while it runs, and it stops by itself should the DAP let go (`NO ATT HOLD: RCS BURN STOPPED`).
 
 | Burn end | Message |
 |---|---|
@@ -563,11 +563,11 @@ ORBIT TGT (2021/034/) plans the burns that take the orbiter from its own orbit t
 
 | Step | You | What the page does |
 |---|---|---|
-| 1 | Pick TGT, the target: any vessel in orbit around the same body. A target picked on KSP's map works too | Shows where the target is: range, range rate, phase, the angle between the two orbit planes, and X, Y, Z |
+| 1 | Pick TGT, the target: any vessel in orbit around the same body. A target picked on KSP's map works too. With a rendezvous under way the page asks first (see NEW TGT, KEEP TGT) | Shows where the target is: range, range rate, phase, the angle between the two orbit planes, and X, Y, Z |
 | 2 | Press SOLVE | Plans the whole rendezvous in a few seconds and lists its burns with their times and dV. The game goes on meanwhile |
 | 3 | Press LOAD → MNVR | Puts the plan into FPLN TREE and its next burn into MNVR EXEC, and shows that page. A burn up to 4 m/s is loaded with OMS set to RCS |
 | 4 | On MNVR EXEC: ARM, EXEC | Flies the burn as any other |
-| 5 | Go back to ORBIT TGT and repeat 3 and 4 | 20 s after each cutoff the page solves the rest again from the orbit the burn really left, so each burn takes out the errors of the one before |
+| 5 | Go back to ORBIT TGT and repeat 3 and 4 | 20 s after each cutoff the page solves the rest again from the orbit the burn really left, so each burn takes out the errors of the one before. With NEXT on AUTO it does step 3 by itself as well: ARM and EXEC are all that is left to you |
 | 6 | At T2: `RNDZ COMPLETE`. Press STKP | PROX OPS nulls the last of the velocity and holds station (within 200 m of the target; the same STKP as on PDRS) |
 
 **The burns** are the Shuttle's own. A plan has only the ones it needs, and drops one when it would be too small to matter.
@@ -591,6 +591,8 @@ ORBIT TGT (2021/034/) plans the burns that take the orbiter from its own orbit t
 | LEG | What is still to fly: PHASE, NSR, TI, MC, BRK. It moves on by itself. Pick one by hand to join in the middle: TI when you already fly close to the target, MC for another correction |
 | REVS | The whole revolutions until NSR. 0 is AUTO: the cheapest plan. A number gives a quicker or a slower one |
 | T2 X, Y, Z | Where to arrive, m, in the target's local frame. -150 0 0 is behind it on its orbit; 0 0 150 is below it. At least 50 m from the target |
+| NEXT | What happens to the new plan after a cutoff. MAN: nothing until you press LOAD → MNVR. AUTO: the remaining burns in FPLN TREE are replaced and the next one is loaded into MNVR EXEC, without a page change. The first plan you always load yourself. If you have put another burn into MNVR EXEC, or armed one, it stays there and only the tree changes |
+| NEW TGT, KEEP TGT | In place of SOLVE and LOAD when the target is no longer the one the plan is for (picked on the map or in the list). NEW TGT drops the plan, takes its burns out of FPLN TREE and MNVR EXEC, and starts over with the new target; KEEP TGT selects the plan's target again. Until then the plan is kept as it is |
 | T2 row | The arrival time, the dV the OMS has left (yellow when the plan needs more than 90 % of it) and the plan's total dV |
 | View | Far away: the orbiter's orbit, and the target's dashed in yellow with a ring for the target. Within 40 km: the way in as the target sees it, the target in the middle, V-BAR (its flight direction) to the right and R-BAR (Earth) down, with the planned way dotted in yellow and the nearest approach and arrival speed below |
 
@@ -603,6 +605,8 @@ A long turn on the thrusters (to a burn attitude, for example) gives the orbiter
 | `<burn> IS TOO CLOSE: SOLVE AGAIN` | The plan got old before you loaded it |
 | `RNDZ: PASSES <n> M FROM THE TARGET BEFORE NSR` | No way was found that stays 1 km away. Try other REVS |
 | `RNDZ: NO PHASING FOUND`, `RNDZ: NO PHASING IN <n> REVS` | No way to the target in the revolutions looked at. Try other REVS |
+| `TARGET IS <a>, THE PLAN'S IS <b>: SEE ORBIT TGT` | Another target was picked while a rendezvous is under way: NEW TGT or KEEP TGT |
+| `<burn> IN FPLN TREE ONLY: MNVR EXEC HOLDS <burn>` | NEXT AUTO did not replace the burn you loaded or armed yourself |
 | `RNDZ COMPLETE: STKP ON ORBIT TGT OR PDRS` | BRK is flown |
 
 ![ORBIT TGT with a rendezvous planned from the orbit after OMS-2](docs/images/ops2q_orbit_tgt.png)
@@ -668,8 +672,8 @@ ORBIT / PTG (2011/) shows the orbit and the orbit DAP, the program that holds th
 | Item | What it shows or does |
 |---|---|
 | ORBIT | HA, HP (km), INC (degrees); H (height now, km) and V (speed, m/s); PER (the orbital period, m:ss), TTA and TTP (the time to apoapsis and to periapsis) |
-| HOLD | INRTL: hold the attitude fixed in space. LVLH: hold it fixed against the local horizon, so the orbiter turns once an orbit. TRACK: point a body axis at Earth, the Sun or the target. FREE: no control, the orbiter drifts |
-| TRACK items | BODY, the body axis (+X nose, -X tail, +Y right wing, -Y left wing, +Z down, -Z the payload bay's up); TO, the target (EARTH, SUN or TGT, the vessel picked on ORBIT TGT: -Z to TGT keeps it over the payload bay); OMICRON, the roll about the line of sight, degrees |
+| HOLD | INRTL: hold the attitude fixed in space. LVLH: hold it fixed against the local horizon, so the orbiter turns once an orbit. TRACK: point a body axis at Earth, the Sun or the target. FREE: no control, the orbiter drifts (refused while a burn on the RCS runs) |
+| TRACK items | BODY, the body axis (+X nose, -X tail, +Y right wing, -Y left wing, +Z down, -Z the payload bay's up); TO, the target (EARTH, SUN or TGT, the vessel picked on ORBIT TGT: -Z to TGT keeps it over the payload bay; if the target is lost the orbiter holds the attitude it has, INRTL); OMICRON, the roll about the line of sight, degrees |
 | Attitude table | For ROLL, PITCH and YAW, in degrees: CUR is the attitude now in the local frame; MNVR is a typed attitude you can turn to; TGT is the DAP's own target and ERR its error |
 | RATE | The orbiter's turn rate, degrees per second |
 | DAP line | What the DAP is doing (HOLD, MNVR, TRACK, CSS RATE, FREE DRIFT), the error and JETS when the thrusters fire. It reads `BURN: KOS STEERING` (yellow) while a burn steers the orbiter with its own steering instead of the DAP |

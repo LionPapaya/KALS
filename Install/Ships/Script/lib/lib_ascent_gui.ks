@@ -462,7 +462,7 @@ FUNCTION asc_gui_target {
           IF wn:LENGTH = 0 { SET tx TO uiColor("NO PASS OF ITS PLANE OVER THE PAD", UI_WARN). }
           ELSE IF asc_rz_late(wn) < ASC_RZ_TLATE - ASC_CD_T { SET tx TO "LAUNCH WINDOW OPEN". }
           ELSE {
-            SET tx TO "LAUNCH WINDOW IN " + asc_rz_hms(wn[2]) + " (THE COUNT HOLDS AT T-" + ASC_CD_T + ")".
+            SET tx TO "LAUNCH WINDOW IN " + asc_rz_hms(wn[2]) + ": THE COUNT RUNS TO IT".
             asc_rz_guard(wn[2] - ASC_CD_T).
           }
         }

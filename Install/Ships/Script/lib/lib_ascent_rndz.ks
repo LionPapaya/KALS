@@ -1,7 +1,8 @@
 @LAZYGLOBAL OFF.
 // lib_ascent_rndz.ks -- THE LAUNCH INTO ANOTHER VESSEL'S PLANE, for a rendezvous (ops2q's ORBIT TGT flies the rest). The launch box's ORBIT PLANE has the TARGET
 // list (lib_ascent_gui): a vessel picked there gives the inclination, and the LAUNCH WINDOW is the moment the Earth has turned the pad under its plane, on the pass
-// the box's NORTH / SOUTH takes: once a day each. The countdown holds at T-30 until then (lib_ascent_cd's hold_x), and at liftoff the plane PEG steers for is turned
+// the box's NORTH / SOUTH takes: once a day each. The clock counts down to that liftoff and runs straight through T-30; there it holds only
+// for what is not ready (the arms, the searches). In lib_ascent_cd the wait is one more hold reason (hold_x). At liftoff the plane PEG steers for is turned
 // onto the target's own (ASC_PLANE_DLNG), so the seconds the count was off do not matter.
 // THE PLANE: PEG's plane holds the pad at liftoff, turned east by the I-load ASC_PLANE_DLNG (asc_iyd): the ascent it was flown for. Here d = the turn that would put
 // it into the target's plane when lifting off now. The pad goes east with the Earth, so d falls; the window is d = the I-load's. The target's node drifts (J2): it is
@@ -16,7 +17,7 @@ GLOBAL ASC_RZ_TGUARD IS 60.                  // s before the count: a time warp 
 GLOBAL ASC_RZ_V IS 0.                        // the target vessel (0: none)
 GLOBAL ASC_RZ_N IS "".                       // its name ("": none)
 GLOBAL ASC_RZ_U IS LIST(-1E9, 0, 0).         // the window at the last look (once a second): UT looked at, the UT the count starts at, s since the last window
-GLOBAL ASC_RZ_TXT IS "".                     // the count's text while only the window holds it
+GLOBAL ASC_RZ_TXT IS "".                     // the clock before T-30: T-hh:mm:ss to the window's liftoff ("": no window is waited for)
 
 FUNCTION asc_rz_list {                       // the vessels in orbit about this body, no debris: LIST(vessel, ...)
   LOCAL out IS LIST().
@@ -72,7 +73,7 @@ FUNCTION asc_rz_guard {                      // a time warp toward the window st
   IF togo < ASC_RZ_TGUARD { KUNIVERSE:TIMEWARP:CANCELWARP(). RETURN. }
   IF togo < ASC_RZ_TGUARD + 2 * rt AND KUNIVERSE:TIMEWARP:WARP > 0 AND KUNIVERSE:TIMEWARP:ISSETTLED { SET KUNIVERSE:TIMEWARP:WARP TO KUNIVERSE:TIMEWARP:WARP - 1. }   // 2 s of real time ahead
 }
-FUNCTION asc_rz_hold {                       // asc_pad, while the count holds at T-30: the window is one more reason in hx
+FUNCTION asc_rz_hold {                       // asc_pad, before the count's last 30 s: until the window's T-30 it is one more reason in hx, and the clock runs to it
   PARAMETER hx.
   SET ASC_RZ_TXT TO "".
   IF ASC_RZ_N = "" { RETURN hx. }
@@ -85,7 +86,7 @@ FUNCTION asc_rz_hold {                       // asc_pad, while the count holds a
   LOCAL togo IS ASC_RZ_U[1] - ut.
   IF togo <= 0 OR ASC_RZ_U[2] < ASC_RZ_TLATE - ASC_CD_T { RETURN hx. }
   asc_rz_guard(togo).
-  IF hx:LENGTH = 0 { SET ASC_RZ_TXT TO "WIN " + asc_rz_hms(togo). }
+  SET ASC_RZ_TXT TO "T-" + asc_rz_hms(CEILING(togo + ASC_CD_T)).   // as the count's own seconds
   hx:ADD("WINDOW").
   RETURN hx.
 }

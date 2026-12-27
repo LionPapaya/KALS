@@ -196,7 +196,13 @@ namespace KalsCoproc
             Vector3 wl = v.angularVelocity;
             Vector3d w = (Vector3d)(F * new Vector3(wl.x, -wl.z, wl.y));
             Vector3d[] g = O2dGeo(v);
-            Vector3d los = o2dC.hold == "TRACK" ? (o2dLos == 0 ? -g[0] : (o2dLos == 2 ? RzLos(v, -g[0]) : Planetarium.fetch.Sun.position - v.CoMD)) : Vector3d.zero;
+            Vector3d los = Vector3d.zero;
+            if (o2dC.hold == "TRACK")
+            {
+                if (o2dLos == 0) los = -g[0];
+                else if (o2dLos == 1) los = Planetarium.fetch.Sun.position - v.CoMD;
+                else if (!RzLos(v, out los)) o2dC.TrackLost(fv, tv, g);
+            }
             Vector3d stick = PxStickForDap(o2dStk, new Vector3d(fbPilot[0], fbPilot[1], yjPilot), now);   // STKP + STICK ARM = no stick
             o2dC.SwLost = SwQuery.Lost(v, "SW 01", "ORBIT");     // The vessel's own failure list, no kOS global
             Vector3d u = o2dC.Tick(g, sv, tv, fv, w, o2dAu, dt, stick, los);

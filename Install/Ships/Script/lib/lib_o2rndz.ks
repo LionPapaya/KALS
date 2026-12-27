@@ -8,6 +8,8 @@
 //     the plan is solved again from the orbit the burn really left: every burn corrects the one before it, as the ground did for each.
 //   LOAD puts the whole plan into the flight-plan tree (a branch of our burns) and its next burn into MNVR EXEC: over 4 m/s on the OMS (PEG 8 aims at the next
 //     burn's ignition), the small ones on the RCS (lib_o2rcsb.ks). Nothing burns without ARM and EXEC.
+//   NEXT AUTO does that LOAD by itself after each cutoff, once the rest is solved again: the tree and MNVR EXEC always hold the newest plan. MAN: the crew's.
+//   ANOTHER TARGET than the plan's (picked on the map or here) drops nothing by itself: the page asks, NEW TGT or KEEP TGT (o2zTgtChk).
 //   THE VIEW: far away the target's orbit (dashed) with the target on it; inside O2Z_NEAR the relative motion, the target in the middle, V-BAR to the right,
 //     R-BAR (the Earth) down, the way in dashed.
 // Kept on the vessel's volume (1:/o2q_rndz.json): a re-RUN of ops2q goes on with the same leg and times.
@@ -21,7 +23,7 @@ GLOBAL O2Z_NEAR IS 40000.                    // m: nearer than this the view is 
 GLOBAL O2Z_AGAIN IS 20.                      // s after a cutoff: the rest is solved again
 GLOBAL O2Z_STK IS 200.                       // m: PROX OPS takes over inside this
 GLOBAL O2Z_MINOFF IS 50.                     // m: the T2 point is never nearer to the target
-GLOBAL o2zS IS LEXICON("tgt", "", "leg", 0, "t3", 0, "t4", 0, "t2", 0, "trl", 0, "nms", LIST(), "pend", LIST(0, 0, 0, 0)).   // the target's name, the leg (5 = done), the times of NSR /
+GLOBAL o2zS IS LEXICON("tgt", "", "id", "", "leg", 0, "t3", 0, "t4", 0, "t2", 0, "trl", 0, "nms", LIST(), "pend", LIST(0, 0, 0, 0)).   // the target's name and id, the leg (5 = done), the times of NSR /
                                              // TI / T2 and the m behind the target at NSR, kept once a burn of the plan is flown (UT; 0 = open), the loaded plan's burns and these four of it
 GLOBAL o2zP IS LEXICON().                    // the last SOLVE (RNDZSOLVE's RESULT + "leg"), empty = none for what the page shows
 GLOBAL o2zNav IS LEXICON("ok", FALSE, "why", "NO TARGET").   // RNDZNAV
@@ -29,6 +31,10 @@ GLOBAL o2zH IS 0.                            // the running solve's handle
 GLOBAL o2zOn IS FALSE.
 GLOBAL o2zOnLeg IS 0.
 GLOBAL o2zAuto IS 0.                         // UT of the next solve by itself, 0 = none
+GLOBAL o2zOnA IS FALSE.                      // the running solve is that one
+GLOBAL o2zLd IS FALSE.                       // NEXT AUTO: its plan waits to be loaded
+GLOBAL o2zAsk IS FALSE.                      // the target now is not the plan's: NEW TGT or KEEP TGT
+GLOBAL o2zCkT IS -1E9.                       // real time of the last look at the target off the page
 GLOBAL o2zV IS LIST().                       // the vessels the list offers, and their words
 GLOBAL o2zW IS LIST().
 GLOBAL o2zVT IS -1E9.                        // real time of the last scan
@@ -44,27 +50,22 @@ FUNCTION o2zDefs {
     o2Def("zox", "N", -150, 10, -99999, 99999, 1, 1000, 0).   // m, the target's LVLH
     o2Def("zoy", "N", 0, 10, -9999, 9999, 1, 1000, 0).
     o2Def("zoz", "N", 0, 10, -9999, 9999, 1, 1000, 0).
+    o2Def("znext", "C", 0).                             // NEXT: MAN / AUTO
 }
 FUNCTION o2zSave {
-    WRITEJSON(LEXICON("tgt", o2zS["tgt"], "leg", o2zS["leg"], "t3", o2zS["t3"], "t4", o2zS["t4"], "t2", o2zS["t2"], "trl", o2zS["trl"], "nms", o2zS["nms"], "pend", o2zS["pend"],
-        "rev", o2Val["zrev"], "ox", o2Val["zox"], "oy", o2Val["zoy"], "oz", o2Val["zoz"]), O2Z_FILE).
+    WRITEJSON(LEXICON("tgt", o2zS["tgt"], "id", o2zS["id"], "leg", o2zS["leg"], "t3", o2zS["t3"], "t4", o2zS["t4"], "t2", o2zS["t2"], "trl", o2zS["trl"], "nms", o2zS["nms"], "pend", o2zS["pend"],
+        "rev", o2Val["zrev"], "ox", o2Val["zox"], "oy", o2Val["zoy"], "oz", o2Val["zoz"], "next", o2Val["znext"]), O2Z_FILE).
 }
 FUNCTION o2zInit {                           // at RUN: the leg and the times back, and the target when none is selected
     o2zDefs().
     IF NOT EXISTS(O2Z_FILE) OR NOT o2zHas() { RETURN. }
     LOCAL d IS READJSON(O2Z_FILE).
-    IF NOT d:ISTYPE("Lexicon") OR NOT d:HASKEY("trl") { RETURN. }
+    IF NOT d:ISTYPE("Lexicon") OR NOT d:HASKEY("id") { RETURN. }
     IF d["tgt"] = "" { RETURN. }
-    IF NOT HASTARGET {
-        o2zScan(TRUE).
-        FOR vq IN o2zV { IF NOT HASTARGET AND vq:NAME = d["tgt"] { SET TARGET TO vq. WAIT 0. } }
-    }
-    SET o2Val["zrev"] TO d["rev"]. SET o2Val["zox"] TO d["ox"]. SET o2Val["zoy"] TO d["oy"]. SET o2Val["zoz"] TO d["oz"].
-    o2zGetNav().
-    IF NOT o2zNav["ok"] { RETURN. }
-    IF o2zNav["name"] <> d["tgt"] { RETURN. }
-    SET o2zS TO LEXICON("tgt", d["tgt"], "leg", d["leg"], "t3", d["t3"], "t4", d["t4"], "t2", d["t2"], "trl", d["trl"], "nms", d["nms"], "pend", d["pend"]).
+    SET o2Val["zrev"] TO d["rev"]. SET o2Val["zox"] TO d["ox"]. SET o2Val["zoy"] TO d["oy"]. SET o2Val["zoz"] TO d["oz"]. SET o2Val["znext"] TO d["next"].
+    SET o2zS TO LEXICON("tgt", d["tgt"], "id", d["id"], "leg", d["leg"], "t3", d["t3"], "t4", d["t4"], "t2", d["t2"], "trl", d["trl"], "nms", d["nms"], "pend", d["pend"]).
     SET o2Val["zleg"] TO MIN(4, d["leg"]).
+    IF NOT HASTARGET { o2zBack(). }          // another one is selected: the page asks (o2zTgtChk)
     o2qLogLine("RNDZ: " + d["tgt"] + " again, leg " + (CHOOSE O2Z_LEGS[d["leg"]] IF d["leg"] < 5 ELSE "DONE")).
 }
 
@@ -73,9 +74,42 @@ FUNCTION o2zGetNav {
     IF NOT o2zHas() { SET o2zNav TO LEXICON("ok", FALSE, "why", "OLDER DLL (NO RNDZNAV)"). RETURN. }
     SET o2zNav TO ADDONS:KALS:RNDZNAV.
 }
-FUNCTION o2zNew {                            // another target: nothing of the old plan holds
-    PARAMETER nm.
-    SET o2zS TO LEXICON("tgt", nm, "leg", 0, "t3", 0, "t4", 0, "t2", 0, "trl", 0, "nms", LIST(), "pend", LIST(0, 0, 0, 0)).
+FUNCTION o2zHeld {                           // a rendezvous is under way: another target would lose something
+    IF o2qLoaded() AND o2qLoad["tag"] = "RNDZ" { RETURN TRUE. }
+    RETURN o2zS["leg"] < 5 AND (o2zS["leg"] > 0 OR o2zS["nms"]:LENGTH > 0).
+}
+FUNCTION o2zTgtChk {                         // o2zNav's target against the plan's (by the vessel's id: two may have the same name)
+    LOCAL was IS o2zAsk.
+    SET o2zAsk TO FALSE.
+    IF NOT o2zNav["ok"] { RETURN. }
+    IF o2zNav["id"] = o2zS["id"] { SET o2zS["tgt"] TO o2zNav["name"]. RETURN. }
+    IF NOT o2zHeld() { o2zNew(). RETURN. }
+    SET o2zAsk TO TRUE.
+    IF NOT was { o2zTr:CLEAR(). o2qSay("TARGET IS " + o2zNm(o2zNav["name"], 16) + ", THE PLAN'S IS " + o2zNm(o2zS["tgt"], 16) + ": SEE ORBIT TGT", "Y"). }
+}
+FUNCTION o2zBack {                           // the plan's target selected again: TRUE when it is there
+    LOCAL all IS LIST().
+    LIST TARGETS IN all.
+    FOR vq IN all {
+        IF vq:NAME = o2zS["tgt"] {
+            SET TARGET TO vq.
+            WAIT 0.
+            o2zGetNav().
+            IF o2zNav["ok"] AND o2zNav["id"] = o2zS["id"] { RETURN TRUE. }
+        }
+    }
+    RETURN FALSE.
+}
+FUNCTION o2zTreeDel {                        // the plan's burns out of the flight-plan tree
+    FROM { LOCAL i IS 1. } UNTIL i >= o2flN:LENGTH STEP { SET i TO i + 1. } DO { IF o2flLive(i) AND o2flN[i]["key"]:STARTSWITH("RZ") { o2flDel(i). } }
+}
+FUNCTION o2zNew {                            // the target now is the new one: nothing of the old plan holds, its burns go out of the tree and MNVR EXEC
+    IF o2zOn { o2zH:CANCEL(). SET o2zOn TO FALSE. }
+    IF o2zS["nms"]:LENGTH > 0 { o2zTreeDel(). o2qFpPersist(). }
+    IF o2qLoaded() AND o2qLoad["tag"] = "RNDZ" { o2qUnld(). }
+    SET o2zAsk TO FALSE.
+    SET o2zLd TO FALSE.
+    SET o2zS TO LEXICON("tgt", o2zNav["name"], "id", o2zNav["id"], "leg", 0, "t3", 0, "t4", 0, "t2", 0, "trl", 0, "nms", LIST(), "pend", LIST(0, 0, 0, 0)).
     SET o2zP TO LEXICON().
     SET o2Val["zleg"] TO 0.
     SET o2zAuto TO 0.
@@ -118,9 +152,13 @@ FUNCTION o2zSet {                            // a page value changed (o2qSetVal)
         WAIT 0.
         o2zGetNav().
         IF NOT o2zNav["ok"] { o2qSay("TARGET: " + o2zNav["why"], "Y"). RETURN. }
-        IF o2zS["tgt"] <> o2zNav["name"] { o2zNew(o2zNav["name"]). }
-        SET o2zP TO LEXICON().               // two vessels may have the same name
-        o2qSay("TARGET " + o2zNm(o2zNav["name"], 30) + ": SOLVE", "V").
+        o2zTgtChk().
+        IF NOT o2zAsk { o2qSay("TARGET " + o2zNm(o2zNav["name"], 30) + ": SOLVE", "V"). }
+        RETURN.
+    }
+    IF id = "znext" {
+        o2qSay(CHOOSE "AFTER A CUTOFF: THE NEXT BURN LOADS BY ITSELF, ARM IT" IF o2Val["znext"] > 0.5 ELSE "AFTER A CUTOFF: LOAD THE NEXT BURN BY HAND", "V").
+        o2zSave().
         RETURN.
     }
     SET o2zP TO LEXICON().                   // the plan was for the old values
@@ -139,6 +177,13 @@ FUNCTION o2zAct {                            // an action pressed (o2qAct): TRUE
     IF id = "rndz" { o2zScan(TRUE). o2qGo("RNDZ"). RETURN TRUE. }
     IF id = "zsolve" { o2zSolve(). RETURN TRUE. }
     IF id = "zload" { o2zLoad(). RETURN TRUE. }
+    IF id = "znew" OR id = "zkeep" {
+        IF o2qSeq <> "" { o2qSay("NOT WHILE A BURN SEQUENCE RUNS", "Y"). RETURN TRUE. }
+        IF id = "znew" { o2zGetNav(). IF o2zNav["ok"] { o2zNew(). o2qSay("TARGET " + o2zNm(o2zNav["name"], 30) + ": SOLVE", "V"). } }
+        ELSE IF o2zBack() { SET o2zAsk TO FALSE. o2zTr:CLEAR(). o2qSay("TARGET " + o2zNm(o2zS["tgt"], 30) + ": THE PLAN GOES ON", "V"). }
+        ELSE { o2qSay("TARGET " + o2zNm(o2zS["tgt"], 30) + " NOT FOUND", "Y"). }
+        RETURN TRUE.
+    }
     IF id = "zstkp" {
         IF PX_ON { pxOff("OFF"). RETURN TRUE. }
         IF o2qSeq <> "" { o2qSay("NOT WHILE A BURN SEQUENCE RUNS", "Y"). RETURN TRUE. }
@@ -160,6 +205,8 @@ FUNCTION o2zSolve {
     IF o2qSeq <> "" { o2qSay("NOT WHILE A BURN SEQUENCE RUNS", "Y"). RETURN. }
     o2zGetNav().
     IF NOT o2zNav["ok"] { o2qSay("RNDZ: " + o2zNav["why"], "Y"). RETURN. }
+    o2zTgtChk().
+    IF o2zAsk { o2qSay("NEW TGT OR KEEP TGT FIRST", "Y"). RETURN. }
     IF o2zS["leg"] > 4 { o2qSay("RNDZ COMPLETE: PICK A LEG TO GO ON", "Y"). RETURN. }
     LOCAL ofs IS LIST(o2Val["zox"], o2Val["zoy"], o2Val["zoz"]).
     IF V(ofs[0], ofs[1], ofs[2]):MAG < O2Z_MINOFF { o2qSay("T2 OFFSET UNDER " + O2Z_MINOFF + " M", "Y"). RETURN. }
@@ -168,6 +215,8 @@ FUNCTION o2zSolve {
     SET o2zH TO ADDONS:KALS:RNDZSOLVE(LEXICON("leg", lg, "revs", ROUND(o2Val["zrev"]), "off", ofs, "lead", O2Z_LEAD[lg], "rmin", o2zRMin(), "trail", CHOOSE o2zS["trl"] IF o2zS["trl"] > 0 ELSE O2Z_TRL,
         "t3", o2zS["t3"], "t4", o2zS["t4"], "t2", o2zS["t2"], "j2", O2Q_J2, "rj2", O2Q_RJ2, "pole", o2qNorth(), "lh", O2_LH)).
     SET o2zOn TO TRUE.
+    SET o2zOnA TO auto.
+    SET o2zLd TO FALSE.
     SET o2zOnLeg TO lg.
     o2qLogLine("RNDZ SOLVE " + O2Z_LEGS[lg] + (CHOOSE " (after the burn)" IF auto ELSE "") + ": T3 " + ROUND(o2zS["t3"], 1) + ", T4 " + ROUND(o2zS["t4"], 1) + ", T2 " + ROUND(o2zS["t2"], 1)
         + ", range " + ROUND(o2zNav["rng"], 1) + " m, X / Y / Z " + ROUND(o2zNav["x"], 1) + " / " + ROUND(o2zNav["y"], 1) + " / " + ROUND(o2zNav["z"], 1) + " m, phase " + ROUND(o2zNav["ph"], 4)
@@ -176,7 +225,12 @@ FUNCTION o2zSolve {
 }
 FUNCTION o2zBdN { PARAMETER b. RETURN b["nm"] + " " + o2F(b["mag"], 1, CHOOSE 2 IF b["mag"] < 10 ELSE 1) + " M/S". }
 FUNCTION o2zPoll {                           // the main loop's step
-    IF o2zAuto > 0 AND TIME:SECONDS >= o2zAuto AND o2qSeq = "" AND KUNIVERSE:TIMEWARP:RATE = 1 AND NOT o2zOn { o2zSolve(TRUE). }
+    IF o2qSeq = "" AND o2qPage <> "RNDZ" AND uiRt() - o2zCkT > 2 {        // (on the page o2zPg looks)
+        SET o2zCkT TO uiRt().
+        IF o2zHeld() { o2zGetNav(). o2zTgtChk(). }
+    }
+    IF o2zAuto > 0 AND TIME:SECONDS >= o2zAuto AND o2qSeq = "" AND KUNIVERSE:TIMEWARP:RATE = 1 AND NOT o2zOn AND NOT o2zAsk { o2zSolve(TRUE). }
+    IF o2zLd AND o2qSeq = "" AND NOT o2zAsk AND NOT o2Typ AND NOT o2DdOn { SET o2zLd TO FALSE. o2zLoad(TRUE). }     // not under the crew's typing
     IF NOT o2zOn { RETURN. }
     IF NOT o2zH:DONE { RETURN. }
     SET o2zOn TO FALSE.
@@ -196,6 +250,7 @@ FUNCTION o2zPoll {                           // the main loop's step
     IF o2zP["pass"] >= 0 AND o2zP["pass"] < O2Z_PASS { o2qSay("RNDZ: PASSES " + ROUND(o2zP["pass"]) + " M FROM THE TARGET BEFORE NSR", "Y"). }
     FOR b IN bs { o2qLogLine("  " + b["nm"]:PADRIGHT(4) + " UT " + ROUND(b["ut"], 1) + " DV " + ROUND(b["dvl"][0], 3) + " / " + ROUND(b["dvl"][1], 3) + " / " + ROUND(b["dvl"][2], 3) + " = " + ROUND(b["mag"], 3) + " m/s"). }
     o2qSay("RNDZ OK: " + o2zBdN(bs[0]) + " IN " + o2zHms(bs[0]["ut"] - TIME:SECONDS) + ", " + o2F(o2zP["tot"], 1, 1) + " M/S IN ALL", "V").
+    SET o2zLd TO o2zOnA AND o2Val["znext"] > 0.5.
 }
 FUNCTION o2zHms { PARAMETER s. RETURN o2Cd(-MAX(0, s)):SUBSTRING(1, 8). }
 FUNCTION o2zOms { PARAMETER b. RETURN b["mag"] > O2J_AUTO OR NOT o2jHas(). }
@@ -207,11 +262,13 @@ FUNCTION o2zCan {                            // "" = the plan's next burn can st
     RETURN "".
 }
 FUNCTION o2zLoad {                           // the plan into the flight-plan tree, its next burn into MNVR EXEC
+    PARAMETER auto IS FALSE.                 // NEXT AUTO: the page stays, and so does a burn the crew has loaded there meanwhile
     IF o2qSeq <> "" { o2qSay("NOT WHILE A BURN SEQUENCE RUNS", "Y"). RETURN. }
     LOCAL wy IS o2zCan().
     IF wy <> "" { o2qSay(wy, "Y"). RETURN. }
-    IF o2qLoaded() AND o2qLoad["tag"] = "RNDZ" { SET o2qLoad TO LEXICON(). }      // the burn of the plan this one replaces
-    FROM { LOCAL i IS 1. } UNTIL i >= o2flN:LENGTH STEP { SET i TO i + 1. } DO { IF o2flLive(i) AND o2flN[i]["key"]:STARTSWITH("RZ") { o2flDel(i). } }
+    LOCAL keep IS auto AND o2qLoaded() AND (o2qArmed OR o2qLoad["tag"] <> "RNDZ").
+    IF NOT keep AND o2qLoaded() AND o2qLoad["tag"] = "RNDZ" { SET o2qLoad TO LEXICON(). }      // the burn of the plan this one replaces
+    o2zTreeDel().
     LOCAL par IS 0.
     LOCAL first IS -1.
     LOCAL nms IS LIST().
@@ -227,8 +284,9 @@ FUNCTION o2zLoad {                           // the plan into the flight-plan tr
     SET o2zS["pend"] TO LIST(o2zP["t3"], o2zP["t4"], o2zP["t2"], o2zP["trail"]).   // the plan's times hold once this burn is flown
     o2zSave().
     LOCAL b0 IS o2zP["burns"][0].
+    IF keep { o2qSay(b0["nm"] + " IN FPLN TREE ONLY: MNVR EXEC HOLDS " + o2qLoad["src"], "Y"). RETURN. }
     o2qMnvrSet("RNDZ " + b0["nm"], "", "RNDZ", b0["ut"], b0["dvl"], b0["nm"], first, TRUE).
-    o2qGo("MNVR").
+    IF NOT auto { o2qGo("MNVR"). }
     o2qSay(b0["nm"] + " LOADED ON THE " + (CHOOSE "RCS" IF o2jSel() ELSE "OMS") + ": ARM WHEN READY", "V").
 }
 FUNCTION o2zFlown {                          // o2qSeqEnd: a rendezvous burn nm ended (dn of tot m/s given): the leg moves on, the rest is solved again from the real orbit
@@ -259,11 +317,12 @@ FUNCTION o2zPg {
     o2zGetNav().
     LOCAL nav IS o2zNav.
     LOCAL ok IS nav["ok"].
-    IF ok AND nav["name"] <> o2zS["tgt"] { o2zNew(nav["name"]). }        // picked elsewhere (the map, a docking port of another vessel)
+    o2zTgtChk().                             // picked elsewhere (the map, a docking port of another vessel)
     o2zScan().
     LOCAL ro IS o2qSeq <> "".
     LOCAL P IS o2zP.
-    LOCAL has IS P:LENGTH > 0.
+    LOCAL has IS P:LENGTH > 0 AND NOT o2zAsk.
+    LOCAL mine IS ok AND NOT o2zAsk.         // the target is the plan's
     LOCAL pg IS o2PgNew().
     o2qHead(pg, "2021/034/", "ORBIT TGT", CHOOSE P["burns"][0]["ut"] IF has ELSE 0).
     // the target
@@ -293,12 +352,12 @@ FUNCTION o2zPg {
     }
     // what is asked for
     o2Seg(pg, 7, 1, "LEG").
-    o2Choice(pg, "zleg", 7, LIST(LIST(8, "PHASE"), LIST(15, "NSR"), LIST(20, "TI"), LIST(24, "MC"), LIST(28, "BRK")), ok AND NOT ro).
+    o2Choice(pg, "zleg", 7, LIST(LIST(8, "PHASE"), LIST(15, "NSR"), LIST(20, "TI"), LIST(24, "MC"), LIST(28, "BRK")), mine AND NOT ro).
     IF o2zS["leg"] = 5 { o2Read(pg, 7, 34, "COMPLETE"). }
-    o2Seg(pg, 8, 1, "REVS"). o2Num(pg, "zrev", 8, 8, CHOOSE "AUTO" IF o2Val["zrev"] < 0.5 ELSE o2F(o2Val["zrev"], 4, 0), ok AND NOT ro AND o2zS["leg"] = 0).
-    o2Seg(pg, 8, 14, "T2 X"). o2Num(pg, "zox", 8, 19, o2Sv(o2Val["zox"], 6, 0), NOT ro).
-    o2Seg(pg, 8, 27, "Y"). o2Num(pg, "zoy", 8, 29, o2Sv(o2Val["zoy"], 5, 0), NOT ro).
-    o2Seg(pg, 8, 36, "Z"). o2Num(pg, "zoz", 8, 38, o2Sv(o2Val["zoz"], 5, 0), NOT ro). o2Seg(pg, 8, 44, "m").
+    o2Seg(pg, 8, 1, "REVS"). o2Num(pg, "zrev", 8, 8, CHOOSE "AUTO" IF o2Val["zrev"] < 0.5 ELSE o2F(o2Val["zrev"], 4, 0), mine AND NOT ro AND o2zS["leg"] = 0).
+    o2Seg(pg, 8, 14, "T2 X"). o2Num(pg, "zox", 8, 19, o2Sv(o2Val["zox"], 6, 0), NOT ro AND NOT o2zAsk).
+    o2Seg(pg, 8, 27, "Y"). o2Num(pg, "zoy", 8, 29, o2Sv(o2Val["zoy"], 5, 0), NOT ro AND NOT o2zAsk).
+    o2Seg(pg, 8, 36, "Z"). o2Num(pg, "zoz", 8, 38, o2Sv(o2Val["zoz"], 5, 0), NOT ro AND NOT o2zAsk). o2Seg(pg, 8, 44, "m").
     // the burns
     o2Seg(pg, 9, 1, "BURN  TIG             DVX    DVY    DVZ    TOT").
     IF has {
@@ -318,17 +377,28 @@ FUNCTION o2zPg {
         o2Seg(pg, 16, 1, "T2"). o2Read(pg, 16, 6, o2Met(o2qMetOf(P["t2"]))).
         o2Seg(pg, 16, 22, "OMS"). o2Read(pg, 16, 26, o2F(o2zDv, 5, 0), CHOOSE "Y" IF P["tot"] > 0.9 * o2zDv ELSE "V"). o2Seg(pg, 16, 32, "m/s").
         o2Read(pg, 16, 40, o2F(P["tot"], 6, 1)).
+    } ELSE IF o2zAsk {
+        o2Read(pg, 10, 6, "THE PLAN IS FOR " + o2zNm(o2zS["tgt"], 26), "Y").
+        o2Read(pg, 11, 6, "NEW TGT: IT GOES, ITS LOADED BURN TOO", "D").
+        o2Read(pg, 12, 6, "KEEP TGT: BACK TO IT", "D").
     } ELSE { o2Read(pg, 10, 6, CHOOSE "SOLVING ..." IF o2zOn ELSE (CHOOSE "SOLVE" IF ok AND o2zS["leg"] < 5 ELSE "-"), "D"). }
-    o2Act(pg, "zsolve", 17, 1, "SOLVE", ok AND NOT ro).
-    o2Act(pg, "zload", 17, 9, "LOAD " + CHAR(8594) + " MNVR", has AND NOT ro).
+    IF o2zAsk {
+        o2Act(pg, "znew", 17, 1, "NEW TGT", NOT ro).
+        o2Act(pg, "zkeep", 17, 11, "KEEP TGT", NOT ro).
+    } ELSE {
+        o2Act(pg, "zsolve", 17, 1, "SOLVE", ok AND NOT ro).
+        o2Act(pg, "zload", 17, 9, "LOAD " + CHAR(8594) + " MNVR", has AND NOT ro).
+    }
     o2Act(pg, "zstkp", 17, 23, "STKP", PX_ON OR (ok AND NOT ro AND nav["rng"] < O2Z_STK)).
     IF PX_ON { LOCAL sg IS pg["seg"][pg["seg"]:LENGTH - 1]. SET sg[3] TO "S". }
+    o2Seg(pg, 17, 30, "NEXT").
+    o2Choice(pg, "znext", 17, LIST(LIST(35, "MAN"), LIST(39, "AUTO"))).
     o2qMsgRow(pg, 18).
     RETURN pg.
 }
 
 // ---- the view
-FUNCTION o2zTigUt { IF o2zP:LENGTH = 0 { RETURN 0. } RETURN o2zP["burns"][0]["ut"]. }     // the TIG tick on our orbit
+FUNCTION o2zTigUt { IF o2zP:LENGTH = 0 OR o2zAsk { RETURN 0. } RETURN o2zP["burns"][0]["ut"]. }     // the TIG tick on our orbit
 FUNCTION o2zConic {                          // the target's orbit, empty without one
     IF NOT o2zNav["ok"] { RETURN LEXICON(). }
     RETURN o2Els(o2zNav["rt"], o2zNav["vt"], o2qMu(), o2qNorth(), o2qEqx()).
@@ -341,7 +411,7 @@ FUNCTION o2zRel {                            // the relative motion in the targe
     LOCAL x IS o2zNav["x"].
     LOCAL z IS o2zNav["z"].
     LOCAL now IS TIME:SECONDS.
-    LOCAL way IS CHOOSE o2zP["path"] IF o2zP:LENGTH > 0 ELSE LIST().
+    LOCAL way IS CHOOSE o2zP["path"] IF o2zP:LENGTH > 0 AND NOT o2zAsk ELSE LIST().
     LOCAL big IS MAX(ABS(x), ABS(z)).
     IF o2zS["leg"] >= 2 { FOR pt IN way { SET big TO MAX(big, MAX(ABS(pt[0]), ABS(pt[1]))). } }
     LOCAL w IS 100.
